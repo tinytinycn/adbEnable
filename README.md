@@ -1,12 +1,16 @@
-# ADB Enable — Magisk 模块
+# ADB Enable (Android 9 arm64 适配版) — Magisk 模块
 
-给**屏幕损坏 / 触摸失灵 / 刚解锁 BL 清空数据**的手机用的救机模块：开机自动把 ADB 打通，
-默认免授权（不需要公钥），修复 USB 枚举与 `adbd`，顺带绕过 MIUI / HyperOS 的安全设置限制，
-让 `scrcpy` 能直接投屏并用电脑鼠标键盘操作手机。
+基于 [wanyoou/ADBEnable](https://github.com/wanyoou/ADBEnable) 针对 **Android 9（API 28）`arm64-v8a` 设备**（例如 **Sunmi L2S-pdd** 等联发科 `musb-hdrc` / 商业定制终端）深度适配的救机模块：
+
+- 替换系统 `/system/bin/adbd` 为 **Android 9 `arm64-v8a` 通用静态编译版 `adbd`**（绕过 Android 9 `user` 版忽略 `ro.adb.secure=0` 的限制，真正无需公钥、任意电脑免授权直连，且默认 `root`）；
+- 适配 Android 9 USB 功能切换与 `musb-hdrc` 重枚举，解决重启 `adbd` 后主机无法识别的问题；
+- **默认开启无线 ADB（`5555` 端口）**，在 Type-C 线材/接口不兼容时可直接通过 Wi-Fi 连接；
+- 保留开机向导跳过、MIUI/HyperOS 安全绕过、`bcmd()` 匿名管道防 SELinux 拦截等全部原有特性。
 
 - 模块 ID：`adb_enable`
 - 模块名：`ADB Enable`
-- 版本：`v1.0.1`（versionCode `10001`）
+- 版本：`v1.0.5-android9`（versionCode `10005`）
+- 适用平台：**Android 9（SDK 28）`arm64-v8a`**（已在 **Sunmi L2S-pdd** 实测通过）
 - 状态目录：`/data/adb/adb-enable/`
 - 日志：`/data/adb/adb-enable/log/adb-enable.log`
 
@@ -44,10 +48,10 @@
 
 ```powershell
 # 1) 把 zip 推到手机
-adb push .\ADB-Enable-v1.0.1.zip /sdcard/
+adb push .\ADB-Enable-v1.0.5-android9.zip /sdcard/
 
 # 2) 在 TWRP 里安装（不需要触摸）
-adb shell "twrp install /sdcard/ADB-Enable-v1.0.1.zip"
+adb shell "twrp install /sdcard/ADB-Enable-v1.0.5-android9.zip"
 
 # 3) 重启
 adb reboot
@@ -56,19 +60,25 @@ adb reboot
 ### 方式 2：ADB 已经可用
 
 ```powershell
-adb push .\ADB-Enable-v1.0.1.zip /sdcard/
-adb shell "su -c 'magisk --install-module /sdcard/ADB-Enable-v1.0.1.zip'"
+adb push .\ADB-Enable-v1.0.5-android9.zip /sdcard/
+adb shell "su -c 'magisk --install-module /sdcard/ADB-Enable-v1.0.5-android9.zip'"
 adb reboot
 ```
 
 重启后等半分钟到一分钟（模块默认在开机完成后再等 8 秒），然后：
 
 ```powershell
+# 有线连接（如 MacBook + Sunmi L2S-pdd，建议使用 Type-C Hub + USB-A to USB-C 线）
 adb devices
-# 740fc4ec        device
+# LB79222S30593        device
+
+# 或无线连接（默认已开启 5555 端口，IP 可在日志中查看）
+adb connect <设备IP>:5555
 
 scrcpy
 ```
+
+> **Android 9（如 Sunmi L2S-pdd）USB 线材说明**：部分 Android 9 定制设备的 Type-C 口缺少规范的 CC 下拉协商电路，使用 **C-to-C 线**直连电脑可能无法触发硬件枚举（Mac 上 `system_profiler SPUSBDataType` 无设备）。改用 **USB-A to USB-C 数据线**（Mac 可通过 Type-C Hub 转接）即可正常有线识别。
 
 **不需要准备、推送或放置任何公钥。** 模块会在 `adbd` 启动前设好
 `ro.adb.secure=0`，在已解锁 Bootloader 的设备上直接跳过授权握手（原理见[第六节](#keys)）。
@@ -97,8 +107,8 @@ scrcpy
 | --- | --- | --- |
 | 系统开关 | Android 10+ 由 `AdbService` 接管 `adbd`，设置库里 `adb_enabled=0` 时系统会主动停掉 `adbd`，只改 `system.prop` 没用 | 用 `settings put global adb_enabled 1` 真正打开开关，并在开机后 90 秒内反复校验 |
 | SELinux | `settings put ... >> /data/adb/xxx.log` 会把日志文件 fd 通过 Binder 传给 `system_server`，而 `system_server` 无权写 `/data/adb`，命令直接失败 | 所有 binder 命令的输出都先接到**匿名管道**再写日志（`bcmd()`），绝不把文件 fd 交出去 |
-| 授权 | 坏屏无法点“允许 USB 调试”，一连接就 `unauthorized` | 开机早期设 `ro.adb.secure=0`，`adbd` 直接跳过授权；公钥预置作为可选兜底 |
-| USB 枚举 | `adbd` 已启动但 USB 功能里没有 `adb`，或 `ffs` 未就绪，电脑看不到设备 | 先用 `svc usb setFunctions`（Android 11+ 框架接口），失败再走 `sys.usb.config none → mtp,adb → adb` 的经典重枚举，并补 `ctl.start adbd` |
+| 授权 | Android 9 `user` 构建编译时关闭了 `ALLOW_ADBD_NO_AUTH`，原厂 `adbd` 会忽略 `ro.adb.secure=0`，无公钥时必报 `unauthorized` | 内置 Android 9 `arm64-v8a` 通用静态 `adbd` 替换 `/system/bin/adbd`（配合 `sepolicy.rule`），跳过授权校验并支持直接 `root`；同时保留公钥合并作为可选机制 |
+| USB 枚举 | Android 9 上 `svc usb setFunctions` 拒绝 `adb` 参数；且在联发科 `musb-hdrc` 设备上重启 `adbd` 后若不重切 `sys.usb.config`，主机侧无法枚举 | `sdk <= 28` 时剥离 `adb` 再调用 `svc usb`，并在 `adbd` 重启后强制走 `sys.usb.config none → mtp,adb → adb` 重枚举 |
 | MIUI | “USB 调试（安全设置）”需要小米账号 + SIM 卡，未开时 scrcpy 只能看不能点 | 直接写 `persist.security.adbinput=1`、`persist.security.adbinstall=1` |
 | 开机向导 | 清数据后停在 Setup Wizard，没有触摸就卡死 | 在系统启动早期把 `device_provisioned` / `user_setup_complete` 置 1，跳过向导 |
 
@@ -158,7 +168,7 @@ scrcpy
 | `MIUI_SECURITY_BYPASS` | `1` | 写 `persist.security.adbinput` / `adbinstall` |
 | `MIUI_FASTBOOT_BYPASS` | `0` | 写 `persist.fastboot.enable`（有刷机风险） |
 | `FORCE_DEBUGGABLE` | `0` | `ro.debuggable=1`（可 `adb root`，风险更高） |
-| `WIRELESS_ADB` / `WIRELESS_PORT` | `0` / `5555` | **默认关闭**；关闭时在 `post-fs-data`（adbd 启动前）删除 `service`/`persist` 端口属性，运行时关闭还会重启 adbd |
+| `WIRELESS_ADB` / `WIRELESS_PORT` | `1` / `5555` | **本版默认开启**；开机自动监听 `5555` TCP 端口（`adb connect <IP>:5555`），关闭时才删除 `service`/`persist` 端口属性并重启 `adbd` |
 | `WAKE_SCREEN` | `1` | 开机 `KEYCODE_WAKEUP`，scrcpy 才有画面 |
 | `STAY_AWAKE` | `0` | `stay_on_while_plugged_in=7` |
 | `DISMISS_KEYGUARD` | `1` | `wm dismiss-keyguard`（仅无密码锁屏有效） |
@@ -550,18 +560,19 @@ su -c 'rm -f /data/misc/adb/adb_keys /data/misc/adb/adb_keys.bak'
 ```
 module/                     # 模块源码（zip 根目录内容）
 ├── module.prop
-├── common.sh               # 共享逻辑（日志 / 配置 / 公钥 / settings / USB）
+├── common.sh               # 共享逻辑（日志 / 配置 / 公钥 / settings / USB / Android 9 适配）
 ├── post-fs-data.sh
 ├── service.sh
 ├── action.sh               # Magisk 模块卡片的“操作”按钮
-├── customize.sh            # 安装时建目录、生成默认配置、导入公钥
+├── customize.sh            # 安装时建目录、生成默认配置、设置 adbd 权限、导入公钥
 ├── uninstall.sh
-├── skip_mount
+├── sepolicy.rule           # 替换 adbd 所需的 SELinux 规则
+├── system/bin/adbd         # Android 9 arm64-v8a 通用静态 adbd（来自 evdenis/adb_root）
 ├── bin/adb-enable
 ├── keys/README.txt
 └── META-INF/com/google/android/{update-binary,updater-script}
 
-build.py                    # 打包：dist/ADB-Enable-v1.0.1.zip（含执行位）
+build.py                    # 打包：dist/ADB-Enable-v1.0.5-android9.zip（含执行位）
 tests/run_tests.sh          # 主机侧测试：dash + BusyBox ash + 假 Android 环境
 ```
 
@@ -588,5 +599,7 @@ CLI、zip 结构/执行位、以及**负向测试**：任何一个 binder 命令
 <a id="thanks"></a>
 ## 十三、致谢
 
+- 原项目基础框架参考 [wanyoou/ADBEnable](https://github.com/wanyoou/ADBEnable)；
+- Android 9 `arm64-v8a` 通用静态 `adbd` 及 `sepolicy.rule` 来自 [evdenis/adb_root](https://github.com/evdenis/adb_root)；
 - MIUI 安全属性思路参考 [CHERWING/xiaomi_usb_security_bypass](https://github.com/CHERWING/xiaomi_usb_security_bypass)；
 - Magisk 模块格式参考官方 [Developer Guides](https://topjohnwu.github.io/Magisk/guides.html)。

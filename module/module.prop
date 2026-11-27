@@ -1,6 +1,6 @@
 id=adb_enable
 name=ADB Enable
-version=v1.0.1
-versionCode=10001
+version=v1.0.5-android9
+versionCode=10005
 author=ADBEnable
-description=坏屏/无触摸救机：刷入重启即开 USB 调试并免授权（无需公钥），修复 USB 枚举与 adbd，绕过 MIUI 安全限制，跳过开机向导。
+description=坏屏/无触摸救机（Android 9 arm64 适配版，内置通用静态 adbd + 默认开启无线 ADB 5555，无内置公钥）：刷入重启即开 USB/无线调试并免授权，替换系统 adbd，修复 Android 9 USB 枚举，绕过 MIUI 安全限制，跳过开机向导。

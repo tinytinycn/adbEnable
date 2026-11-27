@@ -18,6 +18,10 @@ for f in post-fs-data.sh service.sh action.sh uninstall.sh bin/adb-enable \
 	META-INF/com/google/android/update-binary; do
 	[ -f "$MODPATH/$f" ] && set_perm "$MODPATH/$f" 0 0 0755 2>/dev/null
 done
+if [ -f "$MODPATH/system/bin/adbd" ]; then
+	set_perm "$MODPATH/system/bin/adbd" 0 2000 0755 u:object_r:adbd_exec:s0 2>/dev/null
+	ui_print "- Bundled Android 9 arm64 adbd installed"
+fi
 
 # --- persistent state + default config -------------------------------------
 MODDIR=$MODPATH
@@ -35,6 +39,15 @@ keys_n=$(count_keys "$ADB_KEYS_FILE")
 [ -n "$keys_n" ] || keys_n=0
 ui_print "- Optional adb keys on device: $keys_n (default mode needs none)"
 ui_print "- No-key mode: ro.adb.secure=0 (no prompt, no key)"
+sdk_cur=$(prop_get ro.build.version.sdk)
+case "$sdk_cur" in
+'' | *[!0-9]*) ;;
+*)
+	if [ "$sdk_cur" -le 28 ] && [ "$keys_n" -eq 0 ] 2>/dev/null; then
+		ui_print "- Android 9 note: user builds may require adbkey.pub in $KEYS_DIR if unauthorized"
+	fi
+	;;
+esac
 
 ui_print "- Reboot once, then: adb devices / scrcpy"
 ui_print "- Log after boot: $LOG_FILE"

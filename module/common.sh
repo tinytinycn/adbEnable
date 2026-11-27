@@ -53,7 +53,7 @@ DISABLE_SETUP_WIZARD_PACKAGES=0
 MIUI_SECURITY_BYPASS=1       # persist.security.adbinput / adbinstall
 MIUI_FASTBOOT_BYPASS=0       # persist.fastboot.enable (do not enable by default)
 FORCE_DEBUGGABLE=0           # ro.debuggable=1 (allows "adb root")
-WIRELESS_ADB=0               # also listen on TCP (adb tcpip style)
+WIRELESS_ADB=1               # also listen on TCP (adb tcpip style)
 WIRELESS_PORT=5555
 WAKE_SCREEN=1                # KEYCODE_WAKEUP once per boot
 STAY_AWAKE=0                 # stay_on_while_plugged_in=7 (screen never sleeps)
@@ -312,11 +312,10 @@ MIUI_FASTBOOT_BYPASS=0
 # ro.debuggable=1 (enables `adb root` on some ROMs).  Off by default.
 FORCE_DEBUGGABLE=0
 
-# Wireless ADB is OFF by default.  When 0, the module deletes the
-# service/persist tcp port properties at boot, before adbd starts, so a
-# stale 5555 from a previous session cannot come back.  Set to 1 to listen
-# on WIRELESS_PORT (same as `adb tcpip <port>`).
-WIRELESS_ADB=0
+# Wireless ADB is ON by default in this build so devices without USB data
+# lines can still be reached over TCP (WIRELESS_PORT, default 5555).  Set to 0
+# to disable TCP listening and delete service/persist tcp port properties.
+WIRELESS_ADB=1
 WIRELESS_PORT=5555
 
 # Screen handling for headless use (scrcpy needs a powered display).
@@ -699,7 +698,7 @@ settings_put() {
 
 disable_setup_packages() {
 	[ -n "$PM_CMD" ] || return 0
-	for pkg in com.google.android.setupwizard com.miui.provision; do
+	for pkg in com.google.android.setupwizard com.android.provision com.miui.provision org.lineageos.setupwizard; do
 		bcmd "$PM_CMD" disable-user --user 0 "$pkg"
 	done
 }
@@ -743,24 +742,49 @@ fix_usb() {
 		log "usb: adb configured but sys.usb.ffs.ready=0, re-enumerating"
 	fi
 
-	# Preferred: the framework API (Android 11+), same path as the UI.
-	# `svc usb setFunctions` only reads the single argument args[2].
+	# Preferred: the framework API.
+	# On Android 10+ `svc usb setFunctions` accepts "mtp,adb" / "adb".
+	# On Android 9 (SDK 28) and below, UsbManager.usbFunctionsFromString()
+	# rejects "adb" and UsbDeviceManager appends adb automatically when
+	# global/adb_enabled=1, so pass only the non-adb function (e.g. "mtp").
+	sdk=$(prop_get ro.build.version.sdk)
 	if [ -n "$SVC_CMD" ]; then
-		bcmd "$SVC_CMD" usb setFunctions "$USB_SVC_FUNCTIONS"
-		sleep 2
-		if usb_has_adb; then
-			log "usb: svc usb setFunctions $USB_SVC_FUNCTIONS worked"
-			return 0
-		fi
-		bcmd "$SVC_CMD" usb setFunctions adb
-		sleep 2
-		if usb_has_adb; then
-			log "usb: svc usb setFunctions adb worked"
-			return 0
+		case "$sdk" in
+		'' | *[!0-9]*) is_legacy_usb=0 ;;
+		*) [ "$sdk" -le 28 ] && is_legacy_usb=1 || is_legacy_usb=0 ;;
+		esac
+		if [ "$is_legacy_usb" = 1 ]; then
+			svc_fn=$(printf '%s' "$USB_SVC_FUNCTIONS" | sed -e 's/,*adb,*//g' -e 's/^,//' -e 's/,$//')
+			[ -n "$svc_fn" ] || svc_fn="none"
+			bcmd "$SVC_CMD" usb setFunctions "$svc_fn"
+			sleep 2
+			if usb_has_adb; then
+				log "usb: svc usb setFunctions $svc_fn (android<=9) worked"
+				return 0
+			fi
+		else
+			bcmd "$SVC_CMD" usb setFunctions "$USB_SVC_FUNCTIONS"
+			sleep 2
+			if usb_has_adb; then
+				log "usb: svc usb setFunctions $USB_SVC_FUNCTIONS worked"
+				return 0
+			fi
+			bcmd "$SVC_CMD" usb setFunctions adb
+			sleep 2
+			if usb_has_adb; then
+				log "usb: svc usb setFunctions adb worked"
+				return 0
+			fi
 		fi
 	fi
 
 	# Fallback: toggle the gadget through init properties (proven path).
+	reenum_usb_prop
+	return 0
+}
+
+reenum_usb_prop() {
+	[ "$FORCE_USB_REENUM" = 1 ] || return 0
 	if [ -z "$SETPROP_CMD" ]; then
 		log "usb: setprop not available, skipping re-enumeration"
 		return 0
@@ -846,6 +870,10 @@ refresh_adbd_auth() {
 	rm -f "$ADBD_PREEXISTING_FLAG" 2>/dev/null
 	sleep 2
 	log "adbd: now '$(prop_get init.svc.adbd)'"
+	# Re-enumerate USB after restarting adbd: on ConfigFS gadgets (e.g. musb-hdrc),
+	# restarting adbd reopens ffs ep0 and can leave the host un-enumerated unless
+	# sys.usb.config is toggled.
+	reenum_usb_prop
 	return 0
 }
 
@@ -1006,9 +1034,10 @@ main_post_fs_data() {
 	ro_secure_before=$(prop_get ro.adb.secure)
 	adbd_preexisting=0
 	# If the ROM already had ro.adb.secure=0, even a pre-existing adbd read
-	# 0 and does not need a restart.  Otherwise a running adbd may have read
-	# 1 before this script changed it.
+	# 0 and does not need a restart -- UNLESS this module bundles a replacement
+	# /system/bin/adbd that Magisk mounts after post-fs-data.
 	[ "$(prop_get init.svc.adbd)" = running ] && [ "$ro_secure_before" != 0 ] && adbd_preexisting=1
+	[ "$(prop_get init.svc.adbd)" = running ] && [ -f "$MODDIR/system/bin/adbd" ] && adbd_preexisting=1
 	# Keys first: nothing may start adbd before the trust store is in place.
 	sync_keys early
 	# Wireless ADB is off by default; remove any stale 5555 before adbd runs.
@@ -1057,6 +1086,16 @@ main_service() {
 
 	apply_all
 	refresh_adbd_auth
+
+	sdk_now=$(prop_get ro.build.version.sdk)
+	case "$sdk_now" in
+	'' | *[!0-9]*) ;;
+	*)
+		if [ "$sdk_now" -le 28 ] && [ "$FORCE_INSECURE_ADB" = 1 ] && [ ! -s "$ADB_KEYS_FILE" ]; then
+			log "note: Android <=9 user builds may ignore ro.adb.secure=0; if unauthorized, add adbkey.pub to $KEYS_DIR"
+		fi
+		;;
+	esac
 
 	end=$(( $(date +%s) + RECHECK_SECONDS ))
 	while [ "$(date +%s)" -lt "$end" ]; do

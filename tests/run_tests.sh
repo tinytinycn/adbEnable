@@ -46,7 +46,7 @@ assert_no_file() { # name path
 }
 
 assert_mode() { # name path mode
-	m=$(stat -c '%a' "$2" 2>/dev/null)
+	m=$(stat -c '%a' "$2" 2>/dev/null || stat -f '%Lp' "$2" 2>/dev/null)
 	assert_eq "$1 mode" "$3" "$m"
 }
 
@@ -72,15 +72,23 @@ EOF
 
 	make_stub _fdcheck.sh <<'EOF'
 # A binder backed command must never inherit a regular file descriptor.
-target=$(readlink "/proc/$$/fd/1" 2>/dev/null)
-case "$target" in
-pipe:*) ;;
-*)
-	printf 'FD-VIOLATION %s -> %s\n' "$0" "$target" >>"$FAKE/fd_violations"
-	echo "binder command inherited a file fd: $target" >&2
-	exit 97
-	;;
-esac
+if [ -e "/proc/$$/fd/1" ]; then
+	target=$(readlink "/proc/$$/fd/1" 2>/dev/null)
+	case "$target" in
+	pipe:*) ;;
+	*)
+		printf 'FD-VIOLATION %s -> %s\n' "$0" "$target" >>"$FAKE/fd_violations"
+		echo "binder command inherited a file fd: $target" >&2
+		exit 97
+		;;
+	esac
+else
+	if ! python3 -c 'import os, stat, sys; sys.exit(0 if stat.S_ISFIFO(os.fstat(1).st_mode) else 1)' 2>/dev/null; then
+		printf 'FD-VIOLATION %s -> non-pipe\n' "$0" >>"$FAKE/fd_violations"
+		echo "binder command inherited a non-pipe fd" >&2
+		exit 97
+	fi
+fi
 EOF
 
 	make_stub getprop <<'EOF'
@@ -326,7 +334,7 @@ EOF
 	printf '%s\n' 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExistingKeyPlaceholderForTests existing@pc' \
 		>"$ADBEN_ADB_KEYS"
 	make_qaaa_key >"$ADBEN_STATE_DIR/keys/pc.pub"
-	make_qaaa_key >"$ADBEN_STATE_DIR/keys/pc-copy.pub"
+	/bin/cp "$ADBEN_STATE_DIR/keys/pc.pub" "$ADBEN_STATE_DIR/keys/pc-copy.pub"
 	printf 'ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQCTestOnlyKeyForUnitTests test@pc\n' \
 		>"$ADBEN_STATE_DIR/keys/second.pub"
 	printf 'this is not a key at all\n/dev/null\nssh-rsa\n' >"$ADBEN_STATE_DIR/keys/junk.txt"
@@ -859,7 +867,7 @@ EOF
 	else
 		ok
 	fi
-	assert_contains "installer banner" "- ADB Enable v1.0.1" "$out"
+	assert_contains "installer banner" "- ADB Enable v1.0.2-android9" "$out"
 	assert_contains "installer key note" "No-key mode" "$out"
 	assert_contains "exec bit set" "set_perm_recursive" "$(cat "$FAKE/perm.log")"
 }
@@ -877,7 +885,7 @@ EOF
 	printf 'global/adb_enabled=1\n' >"$FAKE/settings.db"
 
 	out=$("$SH" "$FAKE/module/bin/adb-enable" status 2>&1)
-	assert_contains "status version" "ADB Enable v1.0.1" "$out"
+	assert_contains "status version" "ADB Enable v1.0.2-android9" "$out"
 	assert_contains "status adb_enabled" "adb_enabled     : 1" "$out"
 	assert_contains "status adbd" "adbd            : running" "$out"
 
@@ -937,7 +945,7 @@ for required in ("post-fs-data.sh", "service.sh", "action.sh", "uninstall.sh",
     if mode != 0o755:
         problems.append("%s mode %o" % (required, mode))
 props = z.read("module.prop").decode()
-for line in ("id=adb_enable", "name=ADB Enable", "version=v1.0.1", "versionCode=10001"):
+for line in ("id=adb_enable", "name=ADB Enable", "version=v1.0.2-android9", "versionCode=10002"):
     if line not in props.splitlines():
         problems.append("module.prop missing " + line)
 if b"\r\n" in z.read("module.prop"):
@@ -996,10 +1004,27 @@ test_negative_control() {
 	assert_file "violation recorded" "$FAKE/fd_violations"
 }
 
+test_android9_usb() {
+	start_test "android9: svc usb strips adb and falls back to sys.usb.config"
+	new_env
+	write_config <<'EOF'
+BOOT_DELAY=0
+RECHECK_SECONDS=0
+SETTINGS_RETRY_DELAY=0
+EOF
+	printf 'ro.build.version.sdk=28\nsys.boot_completed=1\ninit.svc.adbd=stopped\nsys.usb.config=mtp\nsys.usb.state=mtp\n' >"$FAKE/props"
+	rc=$(run_service)
+	assert_eq "android9 service rc" 0 "$rc"
+	assert_contains "android9 svc strips adb" "argc=1 arg=mtp" "$(cat "$FAKE/svc.log")"
+	assert_contains "android9 fallback sets mtp,adb" "sys.usb.config=mtp,adb" "$(cat "$FAKE/setprop.log")"
+	assert_eq "android9 adbd running" running "$(prop init.svc.adbd)"
+	assert_contains "android9 user-build note" "Android <=9 user builds may ignore ro.adb.secure=0" "$(logtext)"
+}
+
 # -------------------------------------------------------------------- main ---
 cd "$ROOT" || exit 1
 for t in test_syntax test_no_binder_redirect test_post_fs_data test_service_svc \
-	test_service_prop_fallback test_settings_retry test_full_boot test_zero_config \
+	test_service_prop_fallback test_android9_usb test_settings_retry test_full_boot test_zero_config \
 	test_adbd_preexisting_refresh test_adbd_already_insecure test_ffs_not_ready test_keys_unknown_types test_keys_oversized_symlink \
 	test_keys_backup_and_chcon_failure test_wireless_off_clears_persist \
 	test_uninstall_clears_tcp test_wireless_off_master_off \

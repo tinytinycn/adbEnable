@@ -23,11 +23,12 @@ EXECUTABLE = {
     "action.sh",
     "uninstall.sh",
     "bin/adb-enable",
+    "system/bin/adbd",
     "META-INF/com/google/android/update-binary",
 }
 
 TEXT_SUFFIXES = {".sh", ".prop", ".txt", ".md", ""}
-SKIP_CRLF_CHECK = {"keys/README.txt"}  # pure documentation, never parsed
+SKIP_CRLF_CHECK = {"keys/README.txt", "system/bin/adbd"}  # non-script/binary files
 
 
 def read_module_prop() -> dict[str, str]:
