@@ -14,7 +14,7 @@ ui_print "- ADB Enable $(sed -n 's/^version=//p' "$MODPATH/module.prop" 2>/dev/n
 
 # --- permissions -----------------------------------------------------------
 set_perm_recursive "$MODPATH" 0 0 0755 0644 2>/dev/null
-for f in post-fs-data.sh service.sh action.sh uninstall.sh bin/adb-enable \
+for f in post-fs-data.sh service.sh action.sh uninstall.sh bin/adb-enable bin/cmd-wrapper \
 	META-INF/com/google/android/update-binary; do
 	[ -f "$MODPATH/$f" ] && set_perm "$MODPATH/$f" 0 0 0755 2>/dev/null
 done

@@ -1,6 +1,6 @@
 id=adb_enable
 name=ADB Enable
-version=v1.0.5-android9
-versionCode=10005
+version=v1.0.10-android9
+versionCode=10010
 author=ADBEnable
-description=坏屏/无触摸救机（Android 9 arm64 适配版，内置通用静态 adbd + 默认开启无线 ADB 5555，无内置公钥）：刷入重启即开 USB/无线调试并免授权，替换系统 adbd，修复 Android 9 USB 枚举，绕过 MIUI 安全限制，跳过开机向导。
+description=坏屏/无触摸救机（Android 9 arm64 适配版，内置通用静态 adbd + sepolicy + cmd 安全安装包装 + 默认无线 ADB 5555）：刷入重启即开 USB/无线调试并免授权，安全绕过 Sunmi adb install 限制。

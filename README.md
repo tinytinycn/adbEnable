@@ -9,7 +9,7 @@
 
 - 模块 ID：`adb_enable`
 - 模块名：`ADB Enable`
-- 版本：`v1.0.5-android9`（versionCode `10005`）
+- 版本：`v1.0.10-android9`（versionCode `10010`）
 - 适用平台：**Android 9（SDK 28）`arm64-v8a`**（已在 **Sunmi L2S-pdd** 实测通过）
 - 状态目录：`/data/adb/adb-enable/`
 - 日志：`/data/adb/adb-enable/log/adb-enable.log`
@@ -48,10 +48,10 @@
 
 ```powershell
 # 1) 把 zip 推到手机
-adb push .\ADB-Enable-v1.0.5-android9.zip /sdcard/
+adb push .\ADB-Enable-v1.0.10-android9.zip /sdcard/
 
 # 2) 在 TWRP 里安装（不需要触摸）
-adb shell "twrp install /sdcard/ADB-Enable-v1.0.5-android9.zip"
+adb shell "twrp install /sdcard/ADB-Enable-v1.0.10-android9.zip"
 
 # 3) 重启
 adb reboot
@@ -60,8 +60,8 @@ adb reboot
 ### 方式 2：ADB 已经可用
 
 ```powershell
-adb push .\ADB-Enable-v1.0.5-android9.zip /sdcard/
-adb shell "su -c 'magisk --install-module /sdcard/ADB-Enable-v1.0.5-android9.zip'"
+adb push .\ADB-Enable-v1.0.10-android9.zip /sdcard/
+adb shell "su -c 'magisk --install-module /sdcard/ADB-Enable-v1.0.10-android9.zip'"
 adb reboot
 ```
 
@@ -108,6 +108,8 @@ scrcpy
 | 系统开关 | Android 10+ 由 `AdbService` 接管 `adbd`，设置库里 `adb_enabled=0` 时系统会主动停掉 `adbd`，只改 `system.prop` 没用 | 用 `settings put global adb_enabled 1` 真正打开开关，并在开机后 90 秒内反复校验 |
 | SELinux | `settings put ... >> /data/adb/xxx.log` 会把日志文件 fd 通过 Binder 传给 `system_server`，而 `system_server` 无权写 `/data/adb`，命令直接失败 | 所有 binder 命令的输出都先接到**匿名管道**再写日志（`bcmd()`），绝不把文件 fd 交出去 |
 | 授权 | Android 9 `user` 构建编译时关闭了 `ALLOW_ADBD_NO_AUTH`，原厂 `adbd` 会忽略 `ro.adb.secure=0`，无公钥时必报 `unauthorized` | 内置 Android 9 `arm64-v8a` 通用静态 `adbd` 替换 `/system/bin/adbd`（配合 `sepolicy.rule`），跳过授权校验并支持直接 `root`；同时保留公钥合并作为可选机制 |
+| SELinux 服务访问 | 替换版 `adbd` 以 `u:r:su:s0` 运行 `adb shell`，`servicemanager` / `system_server` 被 SELinux 拒绝读取 `/proc/<pid>` 与传递的 fd，导致 `service check package` 返回 `not found` | 在 `sepolicy.rule` 中放行 `servicemanager` 与 `system_server` 对 `su` / `adbd` 的 `/proc` 检索及 `fd` / `fifo_file` / `unix_stream_socket` 通信 |
+| 商米 `adb install` 拦截 | 商米固件在 `PackageManagerShellCommand.runInstall()` 中硬编码拦截 `Build.TYPE == "user"`，报 `Error: Can't install app via ADB` | 开机完成后用 `bin/cmd-wrapper` 挂载包装 `/system/bin/cmd`（原文件备份到 `/dev/.adben_cmd_real`），将 `package install` 透明转为未受限的 `install-create` → `install-write` → `install-commit`（不改 `ro.build.type`，零开机风险） |
 | USB 枚举 | Android 9 上 `svc usb setFunctions` 拒绝 `adb` 参数；且在联发科 `musb-hdrc` 设备上重启 `adbd` 后若不重切 `sys.usb.config`，主机侧无法枚举 | `sdk <= 28` 时剥离 `adb` 再调用 `svc usb`，并在 `adbd` 重启后强制走 `sys.usb.config none → mtp,adb → adb` 重枚举 |
 | MIUI | “USB 调试（安全设置）”需要小米账号 + SIM 卡，未开时 scrcpy 只能看不能点 | 直接写 `persist.security.adbinput=1`、`persist.security.adbinstall=1` |
 | 开机向导 | 清数据后停在 Setup Wizard，没有触摸就卡死 | 在系统启动早期把 `device_provisioned` / `user_setup_complete` 置 1，跳过向导 |
@@ -566,13 +568,14 @@ module/                     # 模块源码（zip 根目录内容）
 ├── action.sh               # Magisk 模块卡片的“操作”按钮
 ├── customize.sh            # 安装时建目录、生成默认配置、设置 adbd 权限、导入公钥
 ├── uninstall.sh
-├── sepolicy.rule           # 替换 adbd 所需的 SELinux 规则
+├── sepolicy.rule           # 替换 adbd 及放行 servicemanager/system_server 访问所需的 SELinux 规则
 ├── system/bin/adbd         # Android 9 arm64-v8a 通用静态 adbd（来自 evdenis/adb_root）
 ├── bin/adb-enable
+├── bin/cmd-wrapper         # 透明包装 /system/bin/cmd，绕过商米 adb install 拦截
 ├── keys/README.txt
 └── META-INF/com/google/android/{update-binary,updater-script}
 
-build.py                    # 打包：dist/ADB-Enable-v1.0.5-android9.zip（含执行位）
+build.py                    # 打包：dist/ADB-Enable-v1.0.10-android9.zip（含执行位）
 tests/run_tests.sh          # 主机侧测试：dash + BusyBox ash + 假 Android 环境
 ```
 

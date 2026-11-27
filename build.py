@@ -23,6 +23,7 @@ EXECUTABLE = {
     "action.sh",
     "uninstall.sh",
     "bin/adb-enable",
+    "bin/cmd-wrapper",
     "system/bin/adbd",
     "META-INF/com/google/android/update-binary",
 }

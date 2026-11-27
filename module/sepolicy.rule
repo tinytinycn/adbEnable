@@ -4,3 +4,24 @@ allow su * * *
 allow adbd * * *
 permissive su
 permissive adbd
+
+# Allow servicemanager to inspect su/adbd callers (getpidcon) for service check/list/find
+allow servicemanager su dir { search }
+allow servicemanager su file { read open getattr }
+allow servicemanager su process { getattr }
+allow servicemanager adbd dir { search }
+allow servicemanager adbd file { read open getattr }
+allow servicemanager adbd process { getattr }
+
+# Allow system_server to use fds/sockets/pipes passed by cmd/pm/settings in adb shell (su/adbd)
+allow system_server su fd { use }
+allow system_server su file { read getattr }
+allow system_server su fifo_file { read write getattr }
+allow system_server su unix_stream_socket { read write getattr }
+allow system_server su devpts { read write getattr }
+allow system_server su binder { call transfer }
+allow system_server adbd fd { use }
+allow system_server adbd file { read getattr }
+allow system_server adbd fifo_file { read write getattr }
+allow system_server adbd unix_stream_socket { read write getattr }
+allow system_server adbd devpts { read write getattr }

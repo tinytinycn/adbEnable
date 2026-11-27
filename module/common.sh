@@ -972,11 +972,44 @@ status_brief() {
 		"$(prop_get persist.adb.tcp.port)"
 }
 
+setup_cmd_wrapper() {
+	[ "$ENABLE_ADB" = 1 ] || return 0
+	[ -x "$MODDIR/bin/cmd-wrapper" ] || return 0
+	[ -x "$SYSTEM_BIN/cmd" ] || return 0
+	if grep -q "adben_cmd_real" "$SYSTEM_BIN/cmd" 2>/dev/null; then
+		return 0
+	fi
+	if [ ! -e /dev/.adben_cmd_real ]; then
+		case "$(head -c 2 "$SYSTEM_BIN/cmd" 2>/dev/null)" in
+		"#!")
+			log "cmd-wrapper: $SYSTEM_BIN/cmd is already a script, skipping"
+			return 0
+			;;
+		esac
+		if ! cp -af "$SYSTEM_BIN/cmd" /dev/.adben_cmd_real 2>/dev/null; then
+			rm -f /dev/.adben_cmd_real 2>/dev/null
+			log "cmd-wrapper: copy backup failed"
+			return 0
+		fi
+		chmod 0755 /dev/.adben_cmd_real 2>/dev/null
+		chcon u:object_r:system_file:s0 /dev/.adben_cmd_real 2>/dev/null
+	fi
+	chcon u:object_r:system_file:s0 "$MODDIR/bin/cmd-wrapper" 2>/dev/null
+	chmod 0755 "$MODDIR/bin/cmd-wrapper" 2>/dev/null
+	if mount --bind "$MODDIR/bin/cmd-wrapper" "$SYSTEM_BIN/cmd" 2>/dev/null; then
+		log "cmd-wrapper: installed over $SYSTEM_BIN/cmd"
+	else
+		log "cmd-wrapper: bind mount failed"
+	fi
+	return 0
+}
+
 # ------------------------------------------------------------- main flows ---
 apply_all() {
 	apply_props
 	sync_keys late
 	apply_settings
+	setup_cmd_wrapper
 	fix_usb
 	ensure_adbd
 	apply_wireless
